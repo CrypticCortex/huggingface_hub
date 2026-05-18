@@ -204,10 +204,16 @@ def _save_token(token: str, token_name: str) -> None:
 
 
 def _clean_token(token: str | None) -> str | None:
-    """Clean token by removing trailing and leading spaces and newlines.
+    """Clean token by removing trailing and leading spaces, newlines, and the UTF-8 BOM.
+
+    The UTF-8 BOM (``U+FEFF``) is stripped because Windows Notepad saves files in
+    "UTF-8" with a leading BOM by default, so a token file written by Notepad
+    survives this step otherwise unmodified — leading to an opaque
+    ``UnicodeEncodeError`` when ``httpx``/``urllib`` later tries to latin-1-encode
+    the ``Authorization`` header.
 
     If token is an empty string, return None.
     """
     if token is None:
         return None
-    return token.replace("\r", "").replace("\n", "").strip() or None
+    return token.replace("\r", "").replace("\n", "").replace("﻿", "").strip() or None

@@ -6,7 +6,13 @@ import pytest
 
 from huggingface_hub import constants
 from huggingface_hub._login import _login, _set_active_token, auth_switch, logout
-from huggingface_hub.utils._auth import _get_token_by_name, _get_token_from_file, _save_token, get_stored_tokens
+from huggingface_hub.utils._auth import (
+    _clean_token,
+    _get_token_by_name,
+    _get_token_from_file,
+    _save_token,
+    get_stored_tokens,
+)
 
 from .testing_constants import ENDPOINT_STAGING, OTHER_TOKEN, TOKEN
 
@@ -144,3 +150,35 @@ class TestAuthSwitch:
         with patch("huggingface_hub.utils._auth._get_token_by_name", return_value=None):
             with pytest.raises(ValueError):
                 auth_switch("nonexistent_token")
+
+
+class TestCleanToken:
+    """Tests for `_clean_token`: strips whitespace, newlines, and UTF-8 BOM.
+
+    The UTF-8 BOM (U+FEFF) case is the real-world trigger: Windows Notepad
+    saves files in "UTF-8" by default with a leading BOM. A user who pastes
+    their HF token into Notepad and saves to ~/.cache/huggingface/token ends
+    up with a BOM-prefixed file. Without stripping, the token is later
+    rejected by `httpx`/`urllib` with an opaque `UnicodeEncodeError` on the
+    Authorization header (latin-1 cannot encode U+FEFF).
+    """
+
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            pytest.param("hf_abc123", "hf_abc123", id="plain"),
+            pytest.param("  hf_abc123  ", "hf_abc123", id="leading-trailing-spaces"),
+            pytest.param("hf_abc\n123", "hf_abc123", id="internal-newline"),
+            pytest.param("hf_abc\r\n123", "hf_abc123", id="internal-crlf"),
+            pytest.param("hf_abc123\n", "hf_abc123", id="trailing-newline"),
+            pytest.param("﻿hf_abc123", "hf_abc123", id="leading-utf8-bom"),
+            pytest.param("﻿hf_abc123\n", "hf_abc123", id="leading-bom-trailing-newline"),
+            pytest.param("hf_abc﻿123", "hf_abc123", id="internal-bom"),
+            pytest.param("hf_abc123﻿", "hf_abc123", id="trailing-bom"),
+            pytest.param("", None, id="empty-becomes-none"),
+            pytest.param("   ", None, id="whitespace-only-becomes-none"),
+            pytest.param(None, None, id="none-passthrough"),
+        ],
+    )
+    def test_clean_token(self, raw, expected):
+        assert _clean_token(raw) == expected
